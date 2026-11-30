@@ -1,0 +1,39 @@
+name: HeTec Host-Prüfung
+
+# Prüft FTPS (Zertifikat), Webverzeichnis, HTTPS, .htaccess und Umbenennen mit einer temporären Testdatei.
+on:
+  workflow_dispatch:
+  push:
+    branches: [beta]
+    paths:
+      - 'deploy/check-host.mjs'
+      - 'deploy/ftp.mjs'
+      - 'deploy/htaccess-*.txt'
+      - '.github/workflows/hetec-hostcheck.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hetec-webserver-hostcheck
+  cancel-in-progress: false
+
+jobs:
+  pruefen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix deploy --omit=dev --no-audit --no-fund
+      - name: Host prüfen
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_TLS_SERVERNAME: ${{ vars.FTP_TLS_SERVERNAME }}
+        run: node deploy/check-host.mjs

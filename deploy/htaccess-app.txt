@@ -1,0 +1,44 @@
+# Pencil Selling – vom Deployment erzeugt (__ZIEL__, __RELEASE__). Nicht von Hand ändern.
+# Alle Direktiven sind in <IfModule> gekapselt, damit fehlende Module keinen Serverfehler auslösen.
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  # Immer HTTPS
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+  # Versteckte Dateien (z. B. .htaccess) nie ausliefern
+  RewriteRule (^|/)\. - [F,L]
+</IfModule>
+
+<IfModule mod_mime.c>
+  AddType application/manifest+json .webmanifest
+  AddType application/json .json
+  AddType text/javascript .js
+  AddCharset utf-8 .html .js .json .webmanifest
+</IfModule>
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set X-Robots-Tag "noindex, nofollow"
+  Header always set X-PS-Release "__RELEASE__"
+  # App-Dateien immer beim Server nachfragen (ETag/304), damit Updates sofort ankommen
+  <FilesMatch "\.(html|js|json|webmanifest)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+  <FilesMatch "^sw\.js$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+    Header set Service-Worker-Allowed "__BASIS__"
+  </FilesMatch>
+  <FilesMatch "\.png$">
+    Header set Cache-Control "public, max-age=86400"
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_deflate.c>
+  <IfModule mod_filter.c>
+    AddOutputFilterByType DEFLATE text/html text/javascript application/javascript application/json application/manifest+json
+  </IfModule>
+</IfModule>
