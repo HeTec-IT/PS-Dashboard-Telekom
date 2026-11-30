@@ -2,6 +2,7 @@
   "app": "telekom",
   "titel": "Pencil Selling Telekom (Fachhandel)",
   "host": "ps.hetec-gmbh.de",
+  "ftpZertifikatName": "prod.sxb1.secureserver.net",
   "deployRoot": "_deploy",
   "behalteReleases": 5,
   "liveAutoDeploy": true,

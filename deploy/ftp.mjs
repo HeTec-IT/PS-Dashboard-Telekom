@@ -1,6 +1,8 @@
 // FTPS-Hilfen (explizites TLS, Zertifikatsprüfung immer aktiv, keine unverschlüsselte Rückfallebene).
 // Zugangsdaten kommen ausschließlich aus Umgebungsvariablen (GitHub Actions Secrets) und werden nie ausgegeben.
 import { Client } from 'basic-ftp';
+import tls from 'node:tls';
+import net from 'node:net';
 import { Readable, Writable } from 'node:stream';
 import { CONFIG } from './build.mjs';
 
@@ -10,11 +12,12 @@ export function zugang() {
   const password = process.env.FTP_PASSWORD || '';
   const fehlt = [!host && 'FTP_SERVER', !user && 'FTP_USERNAME', !password && 'FTP_PASSWORD'].filter(Boolean);
   if (fehlt.length) throw new Error(`GitHub-Secret(s) fehlen oder sind leer: ${fehlt.join(', ')} (Repository → Settings → Secrets and variables → Actions)`);
-  // Optional: abweichender Zertifikatsname (Repository-Variable FTP_TLS_SERVERNAME), falls das FTP-Zertifikat auf den
-  // Servernamen des Hosters ausgestellt ist. Die Prüfung bleibt dabei vollständig aktiv – nur der erwartete Name ändert sich.
-  const servername = (process.env.FTP_TLS_SERVERNAME || '').trim() || host;
+  // Das FTPS-Zertifikat von DomainFactory ist auf den Servernamen des Hosters ausgestellt (nicht auf ps.hetec-gmbh.de).
+  // Die Prüfung bleibt VOLLSTÄNDIG aktiv (Zertifikatskette + Name); geprüft wird gegen den in deploy/config.json
+  // hinterlegten Zertifikatsnamen des Hosters ("ftpZertifikatName"), überschreibbar per Repository-Variable FTP_TLS_SERVERNAME.
+  const zertName = (process.env.FTP_TLS_SERVERNAME || '').trim() || CONFIG.ftpZertifikatName || host;
   const port = Number(process.env.FTP_PORT || 21); // nur für lokale Tests abweichend
-  return { host, user, password, servername, port };
+  return { host, user, password, zertName, port };
 }
 
 export async function verbinde(z = zugang()) {
@@ -23,7 +26,11 @@ export async function verbinde(z = zugang()) {
   await c.access({
     host: z.host, port: z.port, user: z.user, password: z.password,
     secure: true, // explizites FTPS (AUTH TLS) für Steuer- UND Datenverbindung (PROT P)
-    secureOptions: { rejectUnauthorized: true, servername: z.servername, minVersion: 'TLSv1.2' }
+    secureOptions: {
+      rejectUnauthorized: true, minVersion: 'TLSv1.2',
+      ...(net.isIP(z.host) ? {} : { servername: z.host }),
+      checkServerIdentity: (_h, cert) => tls.checkServerIdentity(z.zertName, cert)
+    }
   });
   if (!c.ftp.socket || !c.ftp.socket.encrypted) { c.close(); throw new Error('Verbindung ist nicht verschlüsselt – Abbruch'); }
   // Alle Pfade sind absolut ab dem FTP-Stammverzeichnis des Subdomain-Zugangs (= Webverzeichnis von ps.hetec-gmbh.de).
