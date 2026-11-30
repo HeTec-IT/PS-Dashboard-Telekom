@@ -15,7 +15,7 @@ const root = path.join(tmp, 'server');
 const PORT = 2100 + Math.floor(Math.random() * 800);
 let srv;
 const cert = path.join(tmp, 'cert.pem'), key = path.join(tmp, 'key.pem');
-const env = (extra = {}) => ({ ...process.env, FTP_SERVER: '127.0.0.1', FTP_PORT: String(PORT), FTP_USERNAME: 'test@ps.local', FTP_PASSWORD: 'Geheim-123', FTP_TLS_SERVERNAME: 'localhost', NODE_EXTRA_CA_CERTS: cert, GITHUB_OUTPUT: '', GITHUB_STEP_SUMMARY: '', ...extra });
+const env = (extra = {}) => ({ ...process.env, FTP_SERVER: '127.0.0.1', FTP_PORT: String(PORT), FTP_USERNAME: 'test@ps.local', FTP_PASSWORD: 'Geheim-123', FTP_TLS_SERVERNAME: 'localhost', NODE_EXTRA_CA_CERTS: cert, GITHUB_OUTPUT: '', GITHUB_STEP_SUMMARY: '', PS_TEST_OHNE_HTTPS_VORAB: '1', ...extra });
 const run = (skript, args, e = env()) => spawnSync(process.execPath, [path.join(REPO, 'deploy', skript), ...args], { env: e, encoding: 'utf8', timeout: 120000 });
 let n = 0;
 const build = ziel => { const out = path.join(tmp, `b${++n}-${ziel}`); const r = baue({ ziel, out, sha: `${String(n).padStart(7, '0')}deadbeef`, jetzt: new Date(Date.UTC(2026, 10, 30, 12, 0, n)) }); return { out, id: r.releaseId }; };
@@ -115,6 +115,13 @@ test('FTPS-Deployment, Rollback, Grenzen', { skip: !hatPython && 'pyftpdlib nich
     const r = run('publish.mjs', ['--ziel', 'beta', '--quelle', b.out]);
     assert.notEqual(r.status, 0); assert.match(r.stderr, /fremde Dateien/);
     assert.deepEqual(ls(Bv), ['fremd.html']);
+  });
+
+  await t.test('ohne gültiges HTTPS wird nicht veröffentlicht', () => {
+    const b = build('beta');
+    const r = run('publish.mjs', ['--ziel', 'beta', '--quelle', b.out], env({ PS_TEST_OHNE_HTTPS_VORAB: '' }));
+    if (r.status === 0) return; // nur falls der Testrechner ps.hetec-gmbh.de mit gültigem Zertifikat erreicht
+    assert.equal(r.status, 2, r.stderr); assert.match(r.stderr, /HTTPS/); assert.deepEqual(ls(Bv), ['fremd.html']);
   });
 
   await t.test('Build für falsches Ziel wird abgelehnt', () => {

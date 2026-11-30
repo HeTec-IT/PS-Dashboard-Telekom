@@ -3,7 +3,6 @@
 //   node deploy/smoke.mjs --ziel beta [--release <id>] [--quelle dist/beta] [--browser] [--leicht]
 // --leicht: nur Erreichbarkeit/Statuscodes/Manifest/Service Worker/Version (für die regelmäßige Überwachung)
 import fs from 'node:fs';
-import path from 'node:path';
 import crypto from 'node:crypto';
 import { CONFIG } from './build.mjs';
 

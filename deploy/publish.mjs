@@ -22,6 +22,17 @@ const neu = JSON.parse(fs.readFileSync(path.join(quelle, 'version.json'), 'utf8'
 if (neu.umgebung !== ziel) throw new Error(`Build ist für "${neu.umgebung}", nicht für "${ziel}"`);
 const lokal = fs.readdirSync(quelle).filter(f => fs.statSync(path.join(quelle, f)).isFile());
 
+// Vorabprüfung: Ohne gültiges HTTPS-Zertifikat wird NICHT veröffentlicht (Service Worker/PWA, Datenschutz).
+// (Nur die lokalen Tests gegen den FTPS-Testserver setzen PS_TEST_OHNE_HTTPS_VORAB=1.)
+if (process.env.PS_TEST_OHNE_HTTPS_VORAB !== '1') try {
+  await fetch(CONFIG.ziele[ziel].url + '?vorab=' + Date.now(), { redirect: 'manual', cache: 'no-store' });
+} catch (e) {
+  const code = (e.cause && e.cause.code) || e.message;
+  console.error(`::error::HTTPS für ${CONFIG.host} ist nicht gültig (${code}). Keine Veröffentlichung. ` +
+    'Abhilfe: Im DomainFactory-Kundenmenü für die Subdomain ein SSL-Zertifikat (z. B. Let\'s Encrypt) aktivieren – siehe docs/HOSTING-HETEC.md.');
+  process.exit(2);
+}
+
 // Unverändert? (nur Inhalt vergleichen, Versionsmetadaten ignorieren) – über HTTPS, ohne FTP-Anmeldung
 if (a['nur-bei-aenderung']) {
   try {

@@ -1,0 +1,193 @@
+name: HeTec Deploy
+
+# Veröffentlichung auf dem HeTec-Webserver (DomainFactory, FTPS):
+#   Branch "beta" → https://ps.hetec-gmbh.de/telekom-beta/   (automatisch bei jedem Push)
+#   Branch "main" → https://ps.hetec-gmbh.de/telekom/        (automatisch – ERST NACH der ersten manuellen Live-Freigabe)
+#   Preis-Bots (main) → Live wird mit den neuen Preisdateien aktualisiert (nur wenn sich Dateien geändert haben)
+#   Manuell: Actions → HeTec Deploy → Run workflow (Ziel, optional Commit; Live nur mit Freigabe "LIVE")
+# GitHub Pages (hetec-it.github.io/PS-Dashboard-Telekom) bleibt davon unberührt.
+on:
+  push:
+    branches: [main, beta]
+    paths:
+      - 'index.html'
+      - 'sw.js'
+      - 'manifest.webmanifest'
+      - '*.png'
+      - '*.js'
+      - '*.json'
+      - 'deploy/**'
+      - '.github/workflows/hetec-deploy.yml'
+      - '.github/workflows/hetec-tests.yml'
+  workflow_run:
+    workflows:
+      - Pixel-Geräte aktualisieren
+      - Netflix-Preise aktualisieren
+      - Disney+-Preise aktualisieren
+      - Kabel-TV-Preis aktualisieren
+      - Telekom-TV-Preise aktualisieren
+      - Vodafone-TV-Preise aktualisieren
+      - TV-Preise aktualisieren
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ziel:
+        description: Ziel
+        type: choice
+        options: [beta, live]
+        default: beta
+      ref:
+        description: Commit/Branch (leer = main für Live, beta für Beta). Für Rollback per Commit hier den alten Commit eintragen.
+        type: string
+        default: ''
+      freigabe:
+        description: Für Live hier LIVE eintragen (ausdrückliche Freigabe)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Ziel und Freigabe bestimmen
+    runs-on: ubuntu-24.04
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    outputs:
+      ziel: ${{ steps.p.outputs.ziel }}
+      sha: ${{ steps.p.outputs.sha }}
+      ref: ${{ steps.p.outputs.ref }}
+      los: ${{ steps.p.outputs.los }}
+      nurAenderung: ${{ steps.p.outputs.nurAenderung }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: deploy/config.json
+      - id: p
+        env:
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+          IN_ZIEL: ${{ inputs.ziel }}
+          IN_REF: ${{ inputs.ref }}
+          IN_FREIGABE: ${{ inputs.freigabe }}
+          REPO_URL: https://github.com/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          nurAenderung=true
+          case "$EVENT" in
+            push)
+              if [ "$BRANCH" = main ]; then ziel=live; elif [ "$BRANCH" = beta ]; then ziel=beta; else echo "Kein Ziel für $BRANCH"; exit 1; fi
+              ref="$BRANCH"; sha="$GITHUB_SHA" ;;
+            workflow_run)
+              ziel=live; ref=main; sha=$(git ls-remote "$REPO_URL" refs/heads/main | cut -f1) ;;
+            workflow_dispatch)
+              ziel="$IN_ZIEL"; nurAenderung=false
+              ref="${IN_REF:-$([ "$ziel" = live ] && echo main || echo beta)}"
+              if [[ "$ref" =~ ^[0-9a-f]{7,40}$ ]]; then sha="$ref"; else sha=$(git ls-remote "$REPO_URL" "refs/heads/$ref" | cut -f1); fi
+              [ -n "$sha" ] || { echo "::error::Commit/Branch '$ref' nicht gefunden"; exit 1; } ;;
+          esac
+          los=true
+          if [ "$ziel" = live ]; then
+            if [ "$EVENT" = workflow_dispatch ]; then
+              if [ "$IN_FREIGABE" != LIVE ]; then echo "::error::Live-Veröffentlichung nur mit Freigabe: Feld 'freigabe' = LIVE"; exit 1; fi
+            else
+              auto=$(jq -r '.liveAutoDeploy' deploy/config.json)
+              erste=$(git ls-remote --tags "$REPO_URL" 'refs/tags/telekom-live-*' | head -1)
+              if [ "$auto" != true ]; then los=false; echo "::notice::Live-Autodeploy ist in deploy/config.json abgeschaltet (liveAutoDeploy=false)."; fi
+              if [ -z "$erste" ]; then los=false; echo "::notice::Live-Autodeploy noch nicht aktiv: Die ERSTE Live-Veröffentlichung erfolgt manuell (HeTec Deploy → Ziel live, Freigabe LIVE)."; fi
+            fi
+          fi
+          echo "ziel=$ziel ref=$ref sha=$sha los=$los nurAenderung=$nurAenderung"
+          { echo "ziel=$ziel"; echo "ref=$ref"; echo "sha=$sha"; echo "los=$los"; echo "nurAenderung=$nurAenderung"; } >> "$GITHUB_OUTPUT"
+
+  tests:
+    name: Tests
+    needs: plan
+    if: needs.plan.outputs.los == 'true'
+    uses: ./.github/workflows/hetec-tests.yml
+    with:
+      ref: ${{ needs.plan.outputs.sha }}
+
+  deploy:
+    name: Veröffentlichen (${{ needs.plan.outputs.ziel }})
+    needs: [plan, tests]
+    if: needs.plan.outputs.los == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # nur für das Versions-Tag telekom-live-<release>
+    environment:
+      name: telekom-${{ needs.plan.outputs.ziel }}
+      url: ${{ needs.plan.outputs.ziel == 'live' && 'https://ps.hetec-gmbh.de/telekom/' || 'https://ps.hetec-gmbh.de/telekom-beta/' }}
+    concurrency:
+      group: hetec-webserver-telekom-${{ needs.plan.outputs.ziel }}
+      cancel-in-progress: false
+    env:
+      ZIEL: ${{ needs.plan.outputs.ziel }}
+      SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Abhängigkeiten (gepinnt, package-lock)
+        run: npm ci --prefix deploy --no-audit --no-fund && ln -sfn deploy/node_modules node_modules
+      - name: Build
+        id: build
+        run: node deploy/build.mjs --ziel "$ZIEL" --out "dist/$ZIEL" --sha "$SHA" --ref "${{ needs.plan.outputs.ref }}"
+      - name: Build-Artefakt sichern (90 Tage)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: telekom-${{ env.ZIEL }}-${{ steps.build.outputs.release }}
+          path: dist/${{ env.ZIEL }}
+          include-hidden-files: true
+          retention-days: 90
+      - name: Veröffentlichen (FTPS → Staging → atomares Umschalten)
+        id: pub
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_TLS_SERVERNAME: ${{ vars.FTP_TLS_SERVERNAME }}
+        run: node deploy/publish.mjs --ziel "$ZIEL" --quelle "dist/$ZIEL" ${{ needs.plan.outputs.nurAenderung == 'true' && '--nur-bei-aenderung' || '' }}
+      - name: Smoke-Test (HTTPS, Prüfsummen, Tablets im Browser)
+        id: smoke
+        if: steps.pub.outputs.veroeffentlicht == 'true'
+        run: node deploy/smoke.mjs --ziel "$ZIEL" --release "${{ steps.pub.outputs.release }}" --vorher "${{ steps.pub.outputs.sicherung }}" --browser
+      - name: Automatischer Rollback nach fehlgeschlagenem Smoke-Test
+        if: failure() && steps.smoke.outcome == 'failure' && steps.pub.outputs.vorher != ''
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_TLS_SERVERNAME: ${{ vars.FTP_TLS_SERVERNAME }}
+        run: |
+          node deploy/rollback.mjs --ziel "$ZIEL" --vorherige
+          node deploy/smoke.mjs --ziel "$ZIEL"
+          echo "::error::Smoke-Test fehlgeschlagen – vorherige Version wurde automatisch wiederhergestellt."
+      - name: Versions-Tag (Live)
+        if: success() && env.ZIEL == 'live' && steps.pub.outputs.veroeffentlicht == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="telekom-live-${{ steps.pub.outputs.release }}"
+          gh api "repos/${{ github.repository }}/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" >/dev/null
+          echo "Tag $tag → $SHA"
+      - name: Zusammenfassung
+        if: always()
+        run: |
+          {
+            echo "### Deployment ${ZIEL}"
+            echo "| | |"; echo "|---|---|"
+            echo "| Release | \`${{ steps.pub.outputs.release || steps.build.outputs.release }}\` |"
+            echo "| App-Version | ${{ steps.build.outputs.appVersion }} |"
+            echo "| Commit | \`${SHA}\` |"
+            echo "| Veröffentlicht | ${{ steps.pub.outputs.veroeffentlicht || 'nein' }} |"
+            echo "| Vorherige Version (Sicherung) | \`${{ steps.pub.outputs.sicherung || steps.pub.outputs.vorher || '—' }}\` |"
+            echo "| Smoke-Test | ${{ steps.smoke.outcome || '—' }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
