@@ -1,0 +1,47 @@
+{
+  "app": "telekom",
+  "titel": "Pencil Selling Telekom (Fachhandel)",
+  "host": "ps.hetec-gmbh.de",
+  "ftpZertifikatName": "prod.sxb1.secureserver.net",
+  "deployRoot": "_deploy",
+  "behalteReleases": 5,
+  "liveAutoDeploy": true,
+  "files": [
+    "index.html",
+    "sw.js",
+    "manifest.webmanifest",
+    "icon-192.png",
+    "icon-512.png",
+    "archive-queue.js",
+    "ps-stats.js",
+    "disney-preise.json",
+    "kabel-preise.json",
+    "netflix-preise.json",
+    "pixel-geraete.json",
+    "telekom-tv-preise.json",
+    "tv-preise.json",
+    "vodafone-tv-preise.json"
+  ],
+  "ziele": {
+    "live": {
+      "verzeichnis": "telekom",
+      "url": "https://ps.hetec-gmbh.de/telekom/",
+      "namensraum": "tk-live",
+      "branch": "main",
+      "appName": "Pencil Selling – Telekom",
+      "kurzName": "Pencil Telekom",
+      "sperreStatistik": false,
+      "sperreArchiv": false
+    },
+    "beta": {
+      "verzeichnis": "telekom-beta",
+      "url": "https://ps.hetec-gmbh.de/telekom-beta/",
+      "namensraum": "tk-beta",
+      "branch": "beta",
+      "appName": "Pencil Selling – Telekom BETA",
+      "kurzName": "Telekom BETA",
+      "sperreStatistik": true,
+      "sperreArchiv": true
+    }
+  }
+}

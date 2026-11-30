@@ -976,7 +976,7 @@
          Bei neuer Version: APP_VERSION unten hochsetzen. Fertig.
          ══════════════════════════════════════════════════════════════════════ -->
     <script>
-    window.APP_VERSION = '57.12';
+    window.APP_VERSION = '57.13';
     (function(){
         try {
             var KEY = 'pencil_app_version';
@@ -26530,7 +26530,7 @@ const psArchWorkCopy = async buf => {
     window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
     window.__pdfjsWorkerSet = true;
   }
-  const doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
+  const doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)), isEvalSupported: false }).promise;
   try {
     const atts = await doc.getAttachments();
     const entry = atts && Object.values(atts).find(a => a && /pencil-selling\.json$/i.test(a.filename || ''));
@@ -26632,7 +26632,7 @@ const PsArchivPdfViewer = ({ buf, name, onClose }) => {
           window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
           window.__pdfjsWorkerSet = true;
         }
-        const doc = await window.pdfjsLib.getDocument({ data: buf.slice(0) }).promise;
+        const doc = await window.pdfjsLib.getDocument({ data: buf.slice(0), isEvalSupported: false }).promise;
         const cont = boxRef.current;
         if (!cont || cancelled) return;
         cont.innerHTML = '';
@@ -27056,7 +27056,8 @@ const PdfFinalizeModal = ({
         // WICHTIG: Kopie übergeben – pdf.js "verbraucht" den Puffer sonst,
         // und pdf-lib bräuchte ihn später fürs Unterschrift-Stempeln.
         const doc = await window.pdfjsLib.getDocument({
-          data: fileBytes.slice(0)
+          data: fileBytes.slice(0),
+          isEvalSupported: false // Sicherheit (CVE-2024-4367): kein eval beim Schriftrendern
         }).promise;
         // v52: Eingebettete Arbeitskopie erkennen (pencil-selling.json)
         try {
