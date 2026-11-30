@@ -46,10 +46,10 @@ try {
 
   // Testordner mit Testdatei, App-.htaccess und gesperrtem Unterordner
   if (await existiert(c, '/', id)) throw new Error(`${id} existiert bereits`);
-  await c.ensureDir(`/${id}/gesperrt`); await c.cd('/');
+  await c.ensureDir(`/${id}/gesperrt`); await c.cd('/'); await c.ensureDir(`/${id}/app`); await c.cd('/');
   await schreibeText(c, `/${id}/check.txt`, `ps-hostcheck ${token}\n`);
-  await schreibeText(c, `/${id}/index.html`, `<!doctype html><title>ps-hostcheck</title>${token}`);
-  await schreibeText(c, `/${id}/.htaccess`, fs.readFileSync(path.join(HIER, 'htaccess-app.txt'), 'utf8').replaceAll('__ZIEL__', 'hostcheck').replaceAll('__RELEASE__', id).replaceAll('__BASIS__', `/${id}/`));
+  await schreibeText(c, `/${id}/app/index.html`, `<!doctype html><title>ps-hostcheck</title>${token}`);
+  await schreibeText(c, `/${id}/app/.htaccess`, fs.readFileSync(path.join(HIER, 'htaccess-app.txt'), 'utf8').replaceAll('__ZIEL__', 'hostcheck').replaceAll('__RELEASE__', id).replaceAll('__BASIS__', `/${id}/app/`));
   await schreibeText(c, `/${id}/gesperrt/.htaccess`, fs.readFileSync(path.join(HIER, 'htaccess-gesperrt.txt'), 'utf8'));
   await schreibeText(c, `/${id}/gesperrt/geheim.txt`, 'nicht öffentlich\n');
   melde(true, 'Testordner per FTPS hochgeladen');
@@ -57,23 +57,35 @@ try {
   const z = await httpsZertifikat();
   melde(z.autorisiert, `HTTPS-Zertifikat https://${host}/: ${z.autorisiert ? 'gültig' : 'UNGÜLTIG (' + z.grund + ')'} – CN=${z.cn}, SAN=${z.san}, Aussteller=${z.aussteller}, bis ${z.bis}, ${z.protokoll}`);
 
-  const basis = `https://${host}/${id}/`;
+  // Bei ungültigem HTTPS-Zertifikat: Zuordnung FTP ↔ Webverzeichnis trotzdem diagnostizieren – nur über HTTP und nur mit
+  // der nicht sensiblen Testdatei. Die Zertifikatsprüfung wird dafür NICHT abgeschaltet; HTTPS bleibt als Fehler markiert.
+  const proto = z.autorisiert ? 'https' : 'http';
+  if (!z.autorisiert) melde(false, 'HTTPS nicht nutzbar → Diagnose der Verzeichniszuordnung ersatzweise über HTTP (nur Testdatei). Die App wird NICHT veröffentlicht, solange HTTPS ungültig ist.', true);
+  const basis = `${proto}://${host}/${id}/`;
   let r = await holen(basis + 'check.txt');
   const txt = r.status === 200 ? await r.text() : '';
   melde(r.status === 200 && txt.includes(token), `FTP-Stammverzeichnis ist das Webverzeichnis: ${basis}check.txt → HTTP ${r.status}${txt.includes(token) ? ', Inhalt stimmt' : ''}`);
-  r = await holen(basis);
-  const idx = r.status === 200 ? await r.text() : '';
-  melde(r.status === 200 && idx.includes(token), `.htaccess wird akzeptiert (kein Serverfehler): ${basis} → HTTP ${r.status}`);
-  melde(r.headers.get('x-ps-release') === id, `mod_headers aktiv (X-PS-Release): ${r.headers.get('x-ps-release') || 'fehlt'}`, r.headers.get('x-ps-release') !== id);
-  melde(true, `Cache-Control index.html: ${r.headers.get('cache-control') || '—'}; Server: ${r.headers.get('server') || '—'}`, true);
-  r = await holen(basis + '.htaccess');
+  r = await holen(basis + 'app/');
+  if (proto === 'https') {
+    const idx = r.status === 200 ? await r.text() : '';
+    melde(r.status === 200 && idx.includes(token), `App-.htaccess wird akzeptiert (kein Serverfehler): ${basis}app/ → HTTP ${r.status}`);
+    melde(r.headers.get('x-ps-release') === id, `mod_headers aktiv (X-PS-Release): ${r.headers.get('x-ps-release') || 'fehlt'}`, r.headers.get('x-ps-release') !== id);
+    melde(true, `Cache-Control index.html: ${r.headers.get('cache-control') || '—'}; Server: ${r.headers.get('server') || '—'}`, true);
+  } else {
+    const loc = r.headers.get('location') || '';
+    melde(r.status !== 500, `App-.htaccess verursacht keinen Serverfehler: HTTP ${r.status}`);
+    melde([301, 302].includes(r.status) && loc.startsWith('https://'), `mod_rewrite aktiv: HTTP → HTTPS-Umleitung (${r.status} ${loc})`, true);
+  }
+  r = await holen(basis + 'app/.htaccess');
   melde(r.status !== 200, `.htaccess nicht abrufbar: HTTP ${r.status}`);
   r = await holen(basis + 'gesperrt/geheim.txt');
   melde(r.status !== 200, `Gesperrter Ordner (Deploy-Ablage) nicht öffentlich: HTTP ${r.status}`);
-  try {
-    r = await fetch(`http://${host}/${id}/check.txt`, { redirect: 'manual' });
-    melde([301, 302, 307, 308].includes(r.status), `HTTP → HTTPS: HTTP ${r.status} ${r.headers.get('location') || ''}`, true);
-  } catch (e) { melde(false, 'HTTP (Port 80) nicht erreichbar: ' + (e.cause && e.cause.code || e.message), true); }
+  if (z.autorisiert) {
+    try {
+      r = await fetch(`http://${host}/${id}/check.txt`, { redirect: 'manual' });
+      melde([301, 302, 307, 308].includes(r.status), `HTTP → HTTPS: HTTP ${r.status} ${r.headers.get('location') || ''}`, true);
+    } catch (e) { melde(false, 'HTTP (Port 80) nicht erreichbar: ' + (e.cause && e.cause.code || e.message), true); }
+  }
 
   // Verzeichnis umbenennen (Grundlage für das atomare Umschalten)
   await c.ensureDir(`/${id}/a`); await c.cd('/');
