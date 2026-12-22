@@ -423,19 +423,25 @@ test(`Archivierung V4 E2E – ${BRAND} ${FILE}`, { timeout: 900000 }, async t =>
   await t.test('21: Service Worker – neue Cache-Version, Modul im Cache, alte Caches gelöscht', async () => {
     const T6 = await tablet();
     await T6.pg.goto(srv.url + '/' + FILE);
-    const r = await T6.pg.evaluate(async () => {
-      await caches.open('pencil-o2-v1'); await caches.open('pencil-tcr-v1');
+    // Hosting-Build (ps.hetec-gmbh.de): Cache-Namen tragen den Namensraum der Umgebung (PS_CACHE_PREFIX, z. B. pencil-tcr-tk-live-);
+    // ein Cache der ANDEREN Umgebung (PS_FREMD_CACHE) darf dabei nie gelöscht werden.
+    const PRE = process.env.PS_CACHE_PREFIX || (BRAND === 'telekom' ? 'pencil-tcr-' : 'pencil-o2-');
+    const FREMD = process.env.PS_FREMD_CACHE || '';
+    const r = await T6.pg.evaluate(async ({ PRE, FREMD }) => {
+      await caches.open('pencil-o2-v1'); await caches.open('pencil-tcr-v1'); await caches.open(PRE + 'v1');
+      if (FREMD) await caches.open(FREMD);
       const reg = await navigator.serviceWorker.register('sw.js');
       await navigator.serviceWorker.ready;
       for (let i = 0; i < 50 && !(reg.active && reg.active.state === 'activated'); i++) await new Promise(x => setTimeout(x, 100));
       const keys = await caches.keys();
-      const own = keys.find(k => /^pencil-(o2|tcr)-v\d+$/.test(k) && !/-v1$/.test(k));
+      const own = keys.find(k => k.startsWith(PRE) && /^v\d+$/.test(k.slice(PRE.length)) && !/-v1$/.test(k));
       const c = await caches.open(own);
       return { keys, mod: !!(await c.match('archive-queue.js?v=4')), stats: !!(await c.match('ps-stats.js?v=5.0.0')) };
-    });
+    }, { PRE, FREMD });
     assert.ok(r.mod, 'archive-queue.js?v=4 vorab im Cache: ' + r.keys);
     assert.ok(r.stats, 'ps-stats.js (Statistik v5) vorab im Cache: ' + r.keys);
-    assert.ok(!r.keys.includes(BRAND === 'telekom' ? 'pencil-tcr-v1' : 'pencil-o2-v1'), 'alter eigener Cache entfernt: ' + r.keys);
+    assert.ok(!r.keys.includes(PRE + 'v1'), 'alter eigener Cache entfernt: ' + r.keys);
+    if (FREMD) assert.ok(r.keys.includes(FREMD), 'Cache der anderen Umgebung bleibt erhalten: ' + r.keys);
     await T6.ctx.close();
   });
 

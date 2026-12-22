@@ -1,0 +1,63 @@
+name: HeTec Rollback
+
+# Stellt eine zuvor veröffentlichte, auf dem Server gesicherte Version wieder her (Umbenennen, kein Neu-Upload).
+# Erst ohne "sicherung" starten → die Zusammenfassung listet alle verfügbaren Sicherungen.
+# Kunden-, Firebase-, Statistik- und Archivdaten werden NICHT verändert.
+on:
+  workflow_dispatch:
+    inputs:
+      ziel:
+        description: Ziel
+        type: choice
+        options: [live, beta]
+        default: live
+      sicherung:
+        description: Ordnername der Sicherung (leer = nur auflisten, "vorherige" = letzte Sicherung)
+        type: string
+        default: ''
+      freigabe:
+        description: Für Live hier ROLLBACK eintragen
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: telekom-${{ inputs.ziel }}
+      url: ${{ inputs.ziel == 'live' && 'https://ps.hetec-gmbh.de/telekom/' || 'https://ps.hetec-gmbh.de/telekom-beta/' }}
+    concurrency:
+      group: hetec-webserver-telekom-${{ inputs.ziel }}
+      cancel-in-progress: false
+    env:
+      ZIEL: ${{ inputs.ziel }}
+      SICHERUNG: ${{ inputs.sicherung }}
+      FTP_SERVER: ${{ secrets.FTP_SERVER }}
+      FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+      FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+      FTP_TLS_SERVERNAME: ${{ vars.FTP_TLS_SERVERNAME }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix deploy --no-audit --no-fund && ln -sfn deploy/node_modules node_modules
+      - name: Sicherungen auflisten
+        if: inputs.sicherung == ''
+        run: node deploy/rollback.mjs --ziel "$ZIEL" --liste
+      - name: Rollback ausführen
+        id: rb
+        if: inputs.sicherung != ''
+        run: |
+          if [ "$ZIEL" = live ] && [ "${{ inputs.freigabe }}" != ROLLBACK ]; then echo "::error::Live-Rollback nur mit Freigabe: Feld 'freigabe' = ROLLBACK"; exit 1; fi
+          if [ "$SICHERUNG" = vorherige ]; then node deploy/rollback.mjs --ziel "$ZIEL" --vorherige; else node deploy/rollback.mjs --ziel "$ZIEL" --release "$SICHERUNG"; fi
+      - name: Erreichbarkeit prüfen
+        if: inputs.sicherung != ''
+        run: node deploy/smoke.mjs --ziel "$ZIEL" --release "${{ steps.rb.outputs.release }}" --browser

@@ -1,0 +1,59 @@
+name: HeTec Tests
+
+# Technische Prüfungen vor jedem Deployment (wird von "HeTec Deploy" aufgerufen) und bei Pull Requests.
+# Nur synthetische Daten, Firebase-Ersatz und Flow-Attrappen – keine echten Kunden-, Statistik- oder Archivdaten.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit, der geprüft wird
+        type: string
+        required: true
+  pull_request:
+    branches: [main, beta]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests (Unit, Build, FTPS, Browser)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Abhängigkeiten (gepinnt, package-lock)
+        run: |
+          npm ci --prefix deploy --no-audit --no-fund
+          ln -sfn deploy/node_modules node_modules
+          python3 -m pip install --quiet --break-system-packages pyftpdlib==2.2.0 pyopenssl
+          google-chrome --version
+      - name: Unit-, Build-, Isolations- und FTPS-Tests
+        run: node --test --test-reporter=spec tests/*.test.mjs
+      - name: Browser-E2E – Quellstand (GitHub Pages)
+        env:
+          PS_BRAND: telekom
+        run: |
+          node --test --test-reporter=spec tests/e2e/statistik.e2e.mjs
+          node --test --test-reporter=spec tests/e2e/archiv.e2e.mjs
+      - name: Browser-E2E – Hosting-Build Live (/telekom/)
+        env:
+          PS_BRAND: telekom
+          PS_REPO: ${{ runner.temp }}/e2e
+          PS_FILE: telekom/index.html
+          PS_CACHE_PREFIX: pencil-tcr-tk-live-
+          PS_FREMD_CACHE: pencil-tcr-tk-beta-v1
+        run: |
+          node deploy/build.mjs --ziel live --out "$PS_REPO/telekom" --sha "${{ inputs.ref || github.sha }}"
+          node --test --test-reporter=spec tests/e2e/statistik.e2e.mjs
+          node --test --test-reporter=spec tests/e2e/archiv.e2e.mjs
+      - name: Browser-E2E – Live/Beta-Isolation, Tablets, Firestore-Sperre (echtes SDK)
+        run: |
+          node --test --test-reporter=spec tests/e2e/hosting.e2e.mjs
+          node --test --test-reporter=spec tests/e2e/firestore-guard-echt.e2e.mjs
